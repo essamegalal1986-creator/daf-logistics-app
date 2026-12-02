@@ -1395,7 +1395,7 @@ function problemsPanel(){
   return `<div class="panel"><h2 style="margin-bottom:12px">Where the problems are</h2><div class="probs">
     ${box('Top failure reasons',fTot,top.length?`<ul class="pl">${top.map(x=>`<li><span>${esc(x.label)}</span><span class="bar-w"><i style="width:${Math.round(100*x.n/fTot)}%"></i></span><strong>${Math.round(100*x.n/fTot)}%</strong></li>`).join('')}</ul>`:'<p class="muted small">No failed stops in this period.</p>')}
     ${box('Overdue orders',over.length,list(over.slice(0,8).map(r=>{const t=taskOf(state,r.ref);return `<li>${refTag(r.ref)}<span>${esc(partyBase(state,r))}</span><span class="neg small" style="margin-left:auto;white-space:nowrap">${daysBetween(r.reqDate,t0)} day${daysBetween(r.reqDate,t0)===1?'':'s'} late</span><span class="small muted" style="white-space:nowrap">${esc(t&&t.agentId?nm(state.agents,t.agentId):st(r.status).replace(/<[^>]+>/g,''))}</span></li>`}),'Nothing is past its requested date.')+(over.length>8?`<p class="small muted">and ${over.length-8} more</p>`:''))}
-    ${box('Open tickets older than 2 days',oldT.length,list(oldT.slice(0,8).map(t=>`<li>${refTag(t.ref)}<span>${esc(t.title)}</span><span class="small muted" style="margin-left:auto;white-space:nowrap">${esc(tkUserName(t.assigneeId))}, ${Math.floor((Date.now()-new Date(t.createdAt))/864e5)} days</span></li>`),'No old open tickets.'))}
+    ${box('Open tickets older than 2 days',oldT.length,list(oldT.slice(0,8).map(t=>`<li>${t.ref?refTag(t.ref):`<span class="code">${esc(t.id)}</span>`}<span>${esc(t.title)}</span><span class="small muted" style="margin-left:auto;white-space:nowrap">${esc(tkUserName(t.assigneeId))}, ${Math.floor((Date.now()-new Date(t.createdAt))/864e5)} days</span></li>`),'No old open tickets.'))}
     ${box('Waiting for stock',wait.length,list(wait.slice(0,8).map(r=>{const sh=stockShort(state,r);return `<li>${refTag(r.ref)}<span>${esc(partyBase(state,r))}</span><span class="small" style="margin-left:auto;color:var(--warn);white-space:nowrap">${sh.length} product${sh.length===1?'':'s'} short</span></li>`}),'No orders are waiting for stock.'))}
   </div></div>`;
 }
@@ -2744,7 +2744,8 @@ function tkRefList(){const ids=myProjIds();return [...state.requests.filter(r=>i
 function tkNewForm(ref,fixed){
   return `<form data-form="tkNew" class="stack" novalidate>
     <div class="fgrid">
-      ${fixed?`<input type="hidden" name="ref" value="${esc(ref)}">`:`<label>Order reference<input name="ref" list="tkRefs" value="${esc(ref||'')}" placeholder="e.g. ORD-2026-0001" autocomplete="off" spellcheck="false" autocapitalize="characters"><datalist id="tkRefs">${tkRefList().map(([r,d])=>`<option value="${esc(r)}">${esc(d)}</option>`).join('')}</datalist></label>`}
+      ${fixed?`<input type="hidden" name="ref" value="${esc(ref)}">`:`<label>Related to<select name="kind" data-chg="tkKind"><option value="order" selected>An order</option><option value="general">No order (general ticket)</option></select></label>
+      ${isAll()?`<label class="tk-gen" style="display:none">Project<select name="projectId"><option value="">Choose the project</option>${myProjects(me()).map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>`:''}<label class="tk-ordref">Order reference<input name="ref" list="tkRefs" value="${esc(ref||'')}" placeholder="e.g. ORD-2026-0001" autocomplete="off" spellcheck="false" autocapitalize="characters"><datalist id="tkRefs">${tkRefList().map(([r,d])=>`<option value="${esc(r)}">${esc(d)}</option>`).join('')}</datalist></label>`}
       <label>Assign to<select name="assignee"><option value="">Choose a person</option>${tkAssignOpts('')}</select></label>
       <label>Priority<select name="priority"><option value="normal">Normal</option><option value="urgent">Urgent</option></select></label>
       <label style="grid-column:1/-1">Subject<input name="title" maxlength="120" placeholder="e.g. Customer asks to change delivery time"></label>
@@ -2758,7 +2759,7 @@ function ticketCard(t,showRef){
   const u=me();const mine=t.createdById===u.id;const isAs=t.assigneeId===u.id;const open=t.status==='Open';
   const canReply=open&&(mine||isAs||u.role==='admin');
   return `<div class="tk ${open?'':'closed'}" id="tk_${t.id}">
-    <div class="tk-h"><span class="code">${esc(t.id)}</span>${showRef?refTag(t.ref):''}<strong class="tk-title">${esc(t.title)}</strong>${st(t.status)}${open&&tkNeedsMe(t)?'<span class="st st-prepared">Needs your reply</span>':''}</div>
+    <div class="tk-h"><span class="code">${esc(t.id)}</span>${showRef&&t.ref?refTag(t.ref):''}<strong class="tk-title">${esc(t.title)}</strong>${st(t.status)}${open&&tkNeedsMe(t)?'<span class="st st-prepared">Needs your reply</span>':''}</div>
     <p class="small muted" style="margin:2px 0 8px">Opened by <strong>${esc(tkUserName(t.createdById))}</strong> on ${fmtT(t.createdAt)}, assigned to <strong>${esc(tkUserName(t.assigneeId))}</strong>${t.closedAt?`. Closed by ${esc(tkUserName(t.closedById))} on ${fmtT(t.closedAt)}`:''}</p>
     <ol class="tk-msgs">${t.messages.map(m=>m.sys?`<li class="small muted" style="align-self:center;background:none">${esc(tkUserName(m.byId))} ${esc(m.text)}, ${fmtT(m.at)}</li>`:`<li class="${m.byId===t.createdById?'from-opener':'from-assignee'}"><div class="small muted"><strong>${esc(tkUserName(m.byId))}</strong>, ${fmtT(m.at)}</div><div class="tk-text">${esc(m.text)}</div></li>`).join('')}</ol>
     ${canReply?`<form data-form="tkReply" data-id="${t.id}" class="stack" style="margin-top:8px" novalidate><textarea name="text" rows="2" placeholder="Write a reply"></textarea><p class="err form-err hide"></p><div class="row"><button class="btn sm" type="submit">Send reply</button>${mine?`<button type="button" class="btn plain sm" data-act="tkClose" data-id="${t.id}">Close ticket</button>`:''}</div></form>`:''}
@@ -2782,6 +2783,7 @@ function tkMsgs(t){const u=me();return `<ol class="tkc">${t.messages.map((m,i)=>
 function tkOrderBox(t){const r=state.requests.find(x=>x.ref===t.ref);const sa=!r&&state.sales.find(x=>x.ref===t.ref);
   if(r){const tk=taskOf(state,r.ref);return `<div class="tk-ord">${typeIc(r.type)}<div style="flex:1;min-width:0"><div><strong>${esc(stopTitle(r))}</strong> ${refTag(r.ref)}</div><div class="small muted">${esc(r.type)} · ${esc(r.status)}${r.reqDate?' · requested '+esc(fmtD(r.reqDate)):''}${tk&&tk.agentId?' · agent '+esc(nm(state.agents,tk.agentId)):''}</div></div>${tk&&tk.routeId?`<button class="btn plain sm" data-act="stopOpen" data-id="${esc(tk.id)}">Order details</button>`:''}</div>`}
   if(sa)return `<div class="tk-ord">${typeIc('Delivery')}<div><strong>${esc(custLabel(find(state.customers,sa.customerId)))}</strong> ${refTag(sa.ref)}<div class="small muted">Direct order · ${esc(fmtD(sa.date))} · ${money(sa.total)}</div></div></div>`;
+  if(!t.ref)return `<div class="tk-ord"><span class="ptag shared" style="margin:0">General</span><div class="small muted">Not related to an order${t.projectId?' · '+esc(nm(state.projects,t.projectId)):''}</div></div>`;
   return `<div class="tk-ord">${refTag(t.ref)}</div>`}
 function tkDetail(t){
   const u=me();const mine=t.createdById===u.id;const open=t.status==='Open';const canReply=open&&(mine||t.assigneeId===u.id||u.role==='admin');
@@ -2813,9 +2815,9 @@ function pgTickets(u){
   const row=t=>{const l=tkLast(t);const need=t.status==='Open'&&tkNeedsMe(t);const w=tkWaitDays(t);
     return `<li><button class="tkl ${sel&&sel.id===t.id?'on':''} ${t.status==='Open'?'':'closed'}" data-act="tkSel" data-id="${esc(t.id)}" aria-current="${sel&&sel.id===t.id}">
       <span class="tkl-top">${need?'<i class="tk-dot" aria-label="Needs your reply"></i>':''}<strong class="tkl-t">${esc(t.title)}</strong><span class="tkl-age ${w>2?'neg':''}">${esc(ago(l.at||t.createdAt))}</span></span>
-      <span class="tkl-meta"><span class="code">${esc(t.ref)}</span> · ${esc(tkOther(t))}${t.priority==='urgent'?' <span class="tk-urg">Urgent</span>':''}${t.status!=='Open'?' · Closed':''}</span>
+      <span class="tkl-meta"><span class="code">${esc(t.ref||t.id)}</span>${t.ref?'':' <span class="small muted">General</span>'} · ${esc(tkOther(t))}${t.priority==='urgent'?' <span class="tk-urg">Urgent</span>':''}${t.status!=='Open'?' · Closed':''}</span>
       <span class="tkl-prev">${esc(l.sys?tkUserName(l.byId)+' '+l.text:(l.byId===u.id?'You: ':tkUserName(l.byId)+': ')+(l.text||''))}</span></button></li>`};
-  return ph('tickets','Questions and follow-ups on an order. Each ticket belongs to one order and is assigned to one person to reply. Only the person who opened a ticket can close it.')+`
+  return ph('tickets','Questions and follow-ups, on an order or general. Every ticket gets its own number (TKT-…) and is assigned to one person to reply. Only the person who opened a ticket can close it.')+`
   <div class="kpis" style="margin-bottom:16px">${kp('Needs my reply',lists.need.length,'Open tickets where the last message is not yours',lists.need.length>0)}${kp('Open',openAll.length,'Open tickets you can see',false)}${kp('Waiting over 2 days',old.length,old.length?'No reply for more than 2 days':'Nothing is stuck',old.length>0)}${kp('Closed this month',closedM.length,'Since '+fmtD(mStart),false)}</div>
   ${ui.tkNewOn==='__page'?`<div class="panel"><div class="spread"><h2>New ticket</h2><button class="btn plain sm" data-act="tkToggleNew" data-ref="">Cancel</button></div><div style="margin-top:10px">${tkNewForm(ui.tkRef||'',false)}</div></div>`:''}
   <div class="tkx">
@@ -3409,13 +3411,16 @@ const forms={
   },null);if(toastMsg){toast(toastMsg);toastMsg=''}},
   tkNew(fd,f){
     const e=f.querySelector('.form-err');const show=m=>{e.textContent=m;e.classList.remove('hide')};
-    const ref=String(fd.get('ref')||'').trim().toUpperCase(),as=fd.get('assignee'),title=String(fd.get('title')||'').trim(),text=String(fd.get('text')||'').trim();
-    if(!ref)return show('Enter the order reference.');if(!tkRefOk(ref))return show('No order with reference '+ref+'.');
+    const gen=fd.get('kind')==='general';
+    const ref=gen?'':String(fd.get('ref')||'').trim().toUpperCase(),as=fd.get('assignee'),title=String(fd.get('title')||'').trim(),text=String(fd.get('text')||'').trim();
+    const gpid=gen?(isAll()?String(fd.get('projectId')||''):ui.project):'';
+    if(gen&&(!gpid||gpid===ALL))return show('Choose the project for this ticket.');
+    if(!gen&&!ref)return show('Enter the order reference, or choose "No order (general ticket)".');if(!gen&&!tkRefOk(ref))return show('No order with reference '+ref+'.');
     if(!as)return show('Choose who the ticket is assigned to.');if(!title)return show('Enter a subject.');if(!text)return show('Write the message.');
     act(s=>{s.tickets=s.tickets||[];s.seq.tkt=(s.seq.tkt||0)+1;const u=me();
-      const t={id:'TKT-'+pad(s.seq.tkt,4),ref,projectId:tkProj(ref),title,priority:fd.get('priority')==='urgent'?'urgent':'normal',assigneeId:as,createdById:u.id,createdAt:now(),status:'Open',messages:[{byId:u.id,at:now(),text}]};
+      const t={id:'TKT-'+pad(s.seq.tkt,4),ref,general:gen||undefined,projectId:gen?gpid:tkProj(ref),title,priority:fd.get('priority')==='urgent'?'urgent':'normal',assigneeId:as,createdById:u.id,createdAt:now(),status:'Open',messages:[{byId:u.id,at:now(),text}]};
       s.tickets.push(t);const a=find(s.users,as);if(a&&a.pages&&!a.pages.includes('tickets'))a.pages.push('tickets');
-      log(s,'Ticket opened',ref,t.id+' to '+(a?a.name:'?')+': '+title,'Open');
+      log(s,'Ticket opened',ref||t.id,(gen?'General ticket ':'')+t.id+' to '+(a?a.name:'?')+': '+title,'Open',null,t.projectId);
       ui.tkNewOn=null;ui.tkRef='';ui.tkSel=t.id;ui.tkTab='opened';toastMsg='Ticket '+t.id+' opened and assigned to '+(a?a.name:'')+'.';
     },null);if(toastMsg){toast(toastMsg);toastMsg=''}
   },
@@ -3739,6 +3744,7 @@ const acts={
   }
 };
 const changes={
+  tkKind(el){const f=el.closest('form');const g=el.value==='general';f.querySelectorAll('.tk-ordref').forEach(x=>x.style.display=g?'none':'');f.querySelectorAll('.tk-gen').forEach(x=>x.style.display=g?'':'none')},
   project(el){ui.imp=null;if(ui.mvf){ui.mvf.product='';ui.mvf.loc=''}ui.editReq=null;ui.project=el.value;ui.expand=null;ui.traceRef='';ui.inv=null;ui.sc=null;render()},
   reqType(el){
     const f=el.form,T=TYPES[el.value];
