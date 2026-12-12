@@ -3506,8 +3506,9 @@ const acts={
   fillDemo(el){const f=document.querySelector('form[data-form="login"]');f.elements.username.value=el.dataset.u;f.elements.password.value=el.dataset.p;f.querySelector('button[type=submit]').focus()},
   refresh(){ui.pending=false;render()},
   async soImpTemplate(){
-    const rows=[['Product ID','Quantity','Selling price (optional)'],['P0001',10,185],['P0002',5,'']];
-    if(window.XLSX){const wb=XLSX.utils.book_new();const ws=XLSX.utils.aoa_to_sheet(rows);ws['!cols']=[{wch:14},{wch:10},{wch:24}];XLSX.utils.book_append_sheet(wb,ws,'Sale');await saveFile('daf-sale-products-template.xlsx',XLSX.write(wb,{bookType:'xlsx',type:'array'}))}
+    const L=projLocs(state,ui.project).filter(x=>x[2]==='w');const wn=L.length?L[0][1]:'Main warehouse';
+    const rows=[['Product ID','Quantity','Selling price (optional)','Batch (optional)','Warehouse (optional)'],['P0001',10,185,'B-2401',wn],['P0002',5,'','','']];
+    if(window.XLSX){const wb=XLSX.utils.book_new();const ws=XLSX.utils.aoa_to_sheet(rows);ws['!cols']=[{wch:14},{wch:10},{wch:24},{wch:18},{wch:26}];XLSX.utils.book_append_sheet(wb,ws,'Sale');await saveFile('daf-sale-products-template.xlsx',XLSX.write(wb,{bookType:'xlsx',type:'array'}))}
     else await saveFile('daf-sale-products-template.csv','\ufeff'+rows.map(r=>r.join(',')).join('\n'));
   },
   async reqImpTemplate(){
@@ -3789,7 +3790,8 @@ const changes={
     const rd=new FileReader();rd.onload=()=>{el.value='';let rows;
       try{const wb=XLSX.read(new Uint8Array(rd.result),{type:'array'});rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:''})}catch(e){msg.innerHTML=`<p class="err">Could not read this file: ${esc(e.message||e)}</p>`;return}
       const hdr=(rows[0]||[]).map(h=>String(h||'').trim().toLowerCase());
-      const ci=hdr.findIndex(h=>['product id','productid','id','product code','code','item id'].includes(h)),qi=hdr.findIndex(h=>['quantity','qty','qnty','amount'].includes(h)),pri=hdr.findIndex(h=>h.includes('price'));
+      const ci=hdr.findIndex(h=>['product id','productid','id','product code','code','item id'].includes(h)),qi=hdr.findIndex(h=>['quantity','qty','qnty','amount'].includes(h)),pri=hdr.findIndex(h=>h.includes('price')),bti=hdr.findIndex(h=>h.includes('batch')),whi=hdr.findIndex(h=>h.includes('warehouse')||h.includes('deduct')||h==='location'||h==='sales team');
+      const nrm=v=>String(v??'').trim().toLowerCase().replace(/\s+/g,' ');
       if(ci<0||qi<0){msg.innerHTML=`<p class="err">The file needs a <strong>Product ID</strong> column and a <strong>Quantity</strong> column. Download the template to see the format.</p>`;return}
       const added=[],bad=[];
       rows.slice(1).forEach((r,i)=>{if(!r||r.every(c=>String(c??'').trim()===''))return;const code=String(r[ci]??'').trim();const q=Math.floor(Number(String(r[qi]??'').replace(/,/g,'')));
@@ -3800,7 +3802,25 @@ const changes={
         const pc=line.querySelector('[name=so_pcode]');pc.value=p.code||'';const sel=line.querySelector('[name=so_product]');sel.value=p.id;changes.soProduct(sel);
         line.querySelector('[name=so_qty]').value=q;
         if(pri>=0){const pv=String(r[pri]??'').replace(/,/g,'').trim();if(pv!==''){if(Number(pv)>=0)line.querySelector('[name=so_price]').value=Number(pv);else bad.push(`Line ${i+2}: selling price for ${esc(code)} is not a number, the product price was used`)}}
-        if(line.querySelector('[name=so_batch]').disabled)bad.push(`Line ${i+2}: ${esc(code)} has no batch with stock`);
+        const bSel=line.querySelector('[name=so_batch]'),lSel=line.querySelector('[name=so_loc]');
+        if(bSel.disabled)bad.push(`Line ${i+2}: ${esc(code)} has no batch with stock`);
+        else{
+          // optional Warehouse column: a warehouse or sales team of this project, by name or code
+          let loc='';const wv=whi>=0?String(r[whi]??'').trim():'';
+          if(wv){const W=[...state.warehouses.filter(w=>w.projectId===p.projectId||w.projectId===ALL).map(w=>['W:'+w.id,w.name,w.code]),...state.salesTeam.filter(x=>x.projectId===p.projectId||x.projectId===ALL).map(x=>['S:'+x.id,x.name,x.code])];
+            const m=W.find(w=>nrm(w[1])===nrm(wv)||(w[2]&&nrm(w[2])===nrm(wv)));if(m)loc=m[0];else bad.push(`Line ${i+2}: warehouse "${esc(wv)}" not found in this project, choose it on the line`)}
+          // optional Batch column
+          const bv=bti>=0?String(r[bti]??'').trim():'';
+          if(bv){const b=findBatch(state,p.id,bv);
+            if(!b)bad.push(`Line ${i+2}: batch "${esc(bv)}" not found for ${esc(code)}, choose it on the line`);
+            else if(![...bSel.options].some(o=>o.value===b.id))bad.push(`Line ${i+2}: batch ${esc(bv)} of ${esc(code)} has no stock`);
+            else{bSel.value=b.id;changes.soBatch(bSel)}}
+          else if(loc&&!bSel.value){// no batch given: the batch closest to expiry that has enough stock in that warehouse
+            const bs=batchesFor(state,p.id).filter(b=>[...bSel.options].some(o=>o.value===b.id));const ok=b=>!b.expiry||b.expiry>=today();const pick=bs.find(b=>ok(b)&&qty(state,loc,p.id,b.id)>=q)||bs.find(b=>ok(b)&&qty(state,loc,p.id,b.id)>0)||bs.find(b=>qty(state,loc,p.id,b.id)>0);
+            if(pick){bSel.value=pick.id;changes.soBatch(bSel)}}
+          if(loc&&bSel.value){if([...lSel.options].some(o=>o.value===loc)){lSel.value=loc;changes.soLoc(lSel)}else bad.push(`Line ${i+2}: ${esc(wv)} has no stock of ${esc(code)} batch ${esc(batchNo(state,bSel.value))}, choose where to deduct from`)}
+          else if(loc&&!bSel.value)bad.push(`Line ${i+2}: ${esc(wv)} has no stock of ${esc(code)}`);
+          if(bSel.value&&lSel.value){const have=qty(state,lSel.value,p.id,bSel.value);if(have<q)bad.push(`Line ${i+2}: only ${have} of ${esc(code)} batch ${esc(batchNo(state,bSel.value))} in ${esc(locName(state,lSel.value))}, ${q} asked`)}}
         added.push(code)});
       ui.dirty=true;soTotal();
       const need=[...document.querySelectorAll('#soLines .soline')].filter(l=>l.querySelector('[name=so_product]').value&&(!l.querySelector('[name=so_batch]').value||!l.querySelector('[name=so_loc]').value)).length;
