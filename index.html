@@ -687,6 +687,7 @@ function pruneRoutes(s,by){
 }
 function migrate(s){
   if(!s)return s;
+  if(!s.tripProjFix&&Array.isArray(s.routes)&&Array.isArray(s.tasks)){s.routes.forEach(rt=>{if(rt.projectId===ALL&&rt.taskIds&&rt.taskIds.length){const pj=tripProj(s,rt.taskIds);if(pj!==ALL)rt.projectId=pj}});s.tripProjFix=true}
   if(s.v===1){
     s.batches=s.batches||[];
     const legacy={};
@@ -1763,6 +1764,8 @@ function pgPrepare(u){
 }
 
 /* Trip serial per project: TRIP-<project code>-0001 */
+/* the project of a trip: the project of its stops; only a trip with stops of several projects is shared */
+function tripProj(s,ids){const ps=new Set(ids.map(id=>{const t=find(s.tasks,id);return t?(t.projectId||(find(s.requests,t.requestId)||{}).projectId):null}).filter(x=>x&&x!==ALL));return ps.size===1?[...ps][0]:ALL}
 function tripNo(s,pid,peek){s.seq.trip=s.seq.trip||{};const pj=pid==='__all'?{code:'ALL'}:(find(s.projects,pid)||{});const n=(s.seq.trip[pid]||0)+1;if(!peek)s.seq.trip[pid]=n;return 'TRIP-'+String(pj.code||'X').toUpperCase()+'-'+pad(n,4)}
 function routeGovs(rt){return [...new Set(rt.taskIds.map(id=>{const t=find(state.tasks,id);const r=t&&find(state.requests,t.requestId);return r&&r.govId}).filter(Boolean))]}
 function routeStatus(rt){const ts=rt.taskIds.map(id=>find(state.tasks,id)).filter(Boolean);if(!ts.length)return 'Planned';if(ts.every(t=>['Completed','Failed'].includes(t.status)))return 'Done';if(ts.some(t=>['In transit','Completed','Failed'].includes(t.status)))return 'In progress';return 'Planned'}
@@ -1848,7 +1851,7 @@ function pgRoutes(u){
   ${false?'':`<div class="panel"><h2>Create route</h2>
   ${waiting.length?`<form data-form="route" class="stack">
     <div class="fgrid">
-      <label>Trip number (automatic)<input value="${esc(tripNo(state,ui.project,true))}" readonly aria-readonly="true" class="code" style="background:var(--sunk)"></label>
+      <label>Trip number (automatic)<input value="${esc(ui.project===ALL?'Given when you save, by project':tripNo(state,ui.project,true))}" readonly aria-readonly="true" class="code" style="background:var(--sunk)"></label>
       <label>Note<input name="note" placeholder="Optional, e.g. morning run, east side"></label>
       <label>Route date<input type="date" name="date" required value="${today()}"></label>
       <label>Agent<select name="agent" data-chg="routeAgent" required>${opts(ags,sel,a=>a.name+(a.vehicle?', '+a.vehicle:''),'Choose agent')}</select></label>
@@ -2735,7 +2738,9 @@ function pgMovements(u){
 function tkRefOk(ref){return state.requests.some(r=>r.ref===ref)||state.sales.some(x=>x.ref===ref&&x.direct)}
 function tkProj(ref){const r=state.requests.find(x=>x.ref===ref)||state.sales.find(x=>x.ref===ref);return r?r.projectId:''}
 function tkCanSee(t){const u=me();return !!u&&(u.role==='admin'||t.assigneeId===u.id||t.createdById===u.id)}
-function myTickets(){if(!state||!state.tickets)return [];return state.tickets.filter(tkCanSee)}
+/* a ticket shows only in the project it was opened in (and in All my projects) */
+function tkInView(t){const pid=t.projectId||tkProj(t.ref);return !pid||pid===ALL||inView(pid)}
+function myTickets(){if(!state||!state.tickets)return [];return state.tickets.filter(t=>tkCanSee(t)&&tkInView(t))}
 function tkLast(t){for(let i=t.messages.length-1;i>=0;i--)if(!t.messages[i].sys)return t.messages[i];return t.messages[t.messages.length-1]||{}}
 function tkNeedsMe(t){const u=me();if(!u)return false;const l=tkLast(t);return (t.assigneeId===u.id||t.createdById===u.id)&&l.byId!==u.id}
 function tkUserName(id){const u=find(state.users,id);return u?u.name:'Unknown user'}
@@ -2803,7 +2808,7 @@ function tkDetail(t){
 }
 function pgTickets(u){
   const T=myTickets();const isAdm=u.role==='admin';const tm=new Date();const mStart=today().slice(0,8)+'01';
-  const lists={need:T.filter(t=>t.status==='Open'&&tkNeedsMe(t)),mine:T.filter(t=>t.assigneeId===u.id&&t.status==='Open'),opened:T.filter(t=>t.createdById===u.id&&t.status==='Open'),closed:T.filter(t=>(isAdm||t.assigneeId===u.id||t.createdById===u.id)&&t.status==='Closed'),all:isAdm?state.tickets.slice():[]};
+  const lists={need:T.filter(t=>t.status==='Open'&&tkNeedsMe(t)),mine:T.filter(t=>t.assigneeId===u.id&&t.status==='Open'),opened:T.filter(t=>t.createdById===u.id&&t.status==='Open'),closed:T.filter(t=>(isAdm||t.assigneeId===u.id||t.createdById===u.id)&&t.status==='Closed'),all:isAdm?state.tickets.filter(tkInView):[]};
   const tabs=[['need','Needs my reply'],['mine','Assigned to me'],['opened','Opened by me'],['closed','Closed'],...(isAdm?[['all','All tickets']]:[])];
   if(!ui.tkTab||!lists[ui.tkTab])ui.tkTab=lists.need.length?'need':lists.mine.length?'mine':lists.opened.length?'opened':'need';
   const tab=ui.tkTab;const q=(ui.tkQ||'').trim().toUpperCase();
@@ -2817,7 +2822,8 @@ function pgTickets(u){
       <span class="tkl-top">${need?'<i class="tk-dot" aria-label="Needs your reply"></i>':''}<strong class="tkl-t">${esc(t.title)}</strong><span class="tkl-age ${w>2?'neg':''}">${esc(ago(l.at||t.createdAt))}</span></span>
       <span class="tkl-meta"><span class="code">${esc(t.ref||t.id)}</span>${t.ref?'':' <span class="small muted">General</span>'} · ${esc(tkOther(t))}${t.priority==='urgent'?' <span class="tk-urg">Urgent</span>':''}${t.status!=='Open'?' · Closed':''}</span>
       <span class="tkl-prev">${esc(l.sys?tkUserName(l.byId)+' '+l.text:(l.byId===u.id?'You: ':tkUserName(l.byId)+': ')+(l.text||''))}</span></button></li>`};
-  return ph('tickets','Questions and follow-ups, on an order or general. Every ticket gets its own number (TKT-…) and is assigned to one person to reply. Only the person who opened a ticket can close it.')+`
+  const elsewhere=(state.tickets||[]).filter(t=>tkCanSee(t)&&!tkInView(t)&&t.status==='Open'&&tkNeedsMe(t)).length;
+  return ph('tickets','Questions and follow-ups, on an order or general. Every ticket gets its own number (TKT-…) and is assigned to one person to reply. Only the person who opened a ticket can close it.')+(elsewhere?`<div class="note" style="margin-bottom:12px">${elsewhere} ticket${elsewhere===1?' that needs':'s that need'} your reply ${elsewhere===1?'is':'are'} in another project. Choose that project, or All my projects, to see ${elsewhere===1?'it':'them'}.</div>`:'')+`
   <div class="kpis" style="margin-bottom:16px">${kp('Needs my reply',lists.need.length,'Open tickets where the last message is not yours',lists.need.length>0)}${kp('Open',openAll.length,'Open tickets you can see',false)}${kp('Waiting over 2 days',old.length,old.length?'No reply for more than 2 days':'Nothing is stuck',old.length>0)}${kp('Closed this month',closedM.length,'Since '+fmtD(mStart),false)}</div>
   ${ui.tkNewOn==='__page'?`<div class="panel"><div class="spread"><h2>New ticket</h2><button class="btn plain sm" data-act="tkToggleNew" data-ref="">Cancel</button></div><div style="margin-top:10px">${tkNewForm(ui.tkRef||'',false)}</div></div>`:''}
   <div class="tkx">
@@ -3205,7 +3211,7 @@ const forms={
     ts.forEach(t=>{if(t.status!=='Awaiting route')throw new Error(t.ref+' is no longer waiting for a route.');});
     const groupId=fd.get('groupId')||'';const g=groupId?find(s.routeGroups,groupId):null;
     if(g)ts.forEach(t=>{const r=find(s.requests,t.requestId);if(!g.govIds.includes(r.govId))throw new Error(t.ref+' is in '+(nm(s.govs,r.govId)||'no governorate')+', which is not part of group '+g.name+'.')});
-    const name=tripNo(s,ui.project);const rt={id:'RT-'+pad(++s.seq.route,4),projectId:ui.project,name,note,date,agentId,groupId,taskIds:ids,createdAt:now(),createdBy:cur()};
+    const pj=ui.project===ALL?tripProj(s,ids):ui.project;const name=tripNo(s,pj);const rt={id:'RT-'+pad(++s.seq.route,4),projectId:pj,name,note,date,agentId,groupId,taskIds:ids,createdAt:now(),createdBy:cur()};
     s.routes.push(rt);
     if(!agentId)throw new Error('Choose the agent for this route.');
     ts.forEach((t,i)=>{t.status='Routed';t.routeId=rt.id;t.routeDate=date;t.agentId=agentId;t.date=date;const r=find(s.requests,t.requestId);r.status='Routed';log(s,'Route assigned',t.ref,name+(note?' ('+note+')':'')+(g?' (group '+g.name+')':'')+' on '+date+', stop '+(i+1)+' of '+ts.length+', agent '+nm(s.agents,agentId),'Routed')});
